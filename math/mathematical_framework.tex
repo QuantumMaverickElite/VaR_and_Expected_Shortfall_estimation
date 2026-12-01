@@ -1,0 +1,132 @@
+\documentclass[11pt]{article}
+\usepackage[margin=0.8in]{geometry}
+\usepackage{amsmath,amssymb,booktabs}
+\usepackage[hidelinks]{hyperref}
+\title{Value at Risk and Expected Shortfall\\\large Mathematical Framework and Methodology}
+\author{BUS 367 - Python for Finance\\Stony Brook University}
+\date{December 2026}
+\newcommand{\VaR}{\operatorname{VaR}}
+\newcommand{\ES}{\operatorname{ES}}
+\newcommand{\E}{\mathbb E}
+\begin{document}
+\maketitle
+\section{Objective and data}
+What we wanted to do in this part of the project was look at the individual stocks in the S\&P 500 and see how the risk estimates change depending on the method we use. We also wanted to see what happens to these estimates when we combine the stocks into a portfolio.
+
+We started by extracting the tickers from Wikipedia and using Yahoo Finance to get a year of daily adjusted closing prices. When we extracted the data on November 30, 2026, we had 503 tickers and 251 trading days, from November 28, 2025 to November 27, 2026. The reason we had more than 500 tickers is that some companies have more than one share class.
+
+When we looked at the missing data, we found that FDXF, HONA, VYLR and SNDK were missing 122, 135, 210 and 5 prices respectively. Initially we wanted to interpolate the five missing values for SNDK. The issue was that these were the last five trading days, meaning we would have had to extrapolate rather than interpolate. Since we are interested in extreme returns, we decided not to make up prices and instead removed all four stocks. This left us with 499 securities and 251 prices for each. We still kept the original data.
+
+Now that we have the prices, what we actually want to look at is the change in price relative to the previous day. For stock $j$ on day $t$ we have
+\[R_{t,j}=\frac{P_{t,j}-P_{t-1,j}}{P_{t-1,j}}=\frac{P_{t,j}}{P_{t-1,j}}-1.\]
+We used adjusted prices to account for dividends and stock splits. We used simple returns because when we get to the portfolio we can take a weighted sum of the individual returns. We end up with 250 returns rather than 251 because we do not have the price from the day before our first observation.
+
+\section{Definitions and sign convention}
+Before we calculate anything we need to define what we mean by VaR and Expected Shortfall. Let $R$ be a random variable representing a daily return. Then
+\[F_R(x)=\Pr(R\le x).\]
+We will use confidence levels $c=0.95$ and $c=0.99$. Let $\alpha=1-c$ and define the quantile function as
+\[q(u)=\inf\{x:F_R(x)\ge u\},\qquad 0<u<1.\]
+The idea behind VaR is to find the return at which we enter the worst $\alpha$ portion of the distribution. What ES tells us is how bad the returns in that portion are on average. So we define
+\[\VaR_c(R)=q(\alpha),\qquad \ES_c(R)=\frac{1}{\alpha}\int_0^\alpha q(u)\,du.\]
+If the distribution is continuous with no atom at the quantile, we can also write $\ES_c(R)=\E[R\mid R\le q(\alpha)]$. The reason we use the integral definition is that our historical distribution is discrete, and the conditional expectation at the cutoff need not give us exactly the tail size we want.
+
+We are looking at returns rather than losses, so a more negative value means more downside risk. Since $q$ is nondecreasing, the ES cannot be greater than the corresponding VaR. If we instead define losses as $L=-R$, ES changes sign, and for continuous distributions VaR changes sign as well. For discrete distributions the quantile convention at a boundary matters.
+
+\section{Historical estimation}
+The issue with calculating VaR is that we don't know the actual distribution of returns. What we do have is a set of historical observations. We can use those observations to construct an empirical CDF:
+\[\widehat F_n(x)=\frac1n\sum_{i=1}^n\mathbf 1_{\{R_i\le x\}}.\]
+What this does is count the proportion of observations less than or equal to $x$. Suppose we sort our returns so that $R_{(1)}\le\cdots\le R_{(n)}$. The inverse empirical CDF is $R_{(i)}$ on $((i-1)/n,i/n]$. From this we get
+\[\boxed{\widehat\VaR_c=R_{(\lceil n\alpha\rceil)}}.\]
+In Python we used NumPy's \texttt{inverted\_cdf} method because we wanted to use the empirical quantile rather than interpolate between two returns.
+
+For ES we run into a slightly different problem. What if the number of observations in the tail is not an integer? Let $k=\lfloor n\alpha\rfloor$ and $\delta=n\alpha-k$. If we integrate the empirical quantile function up to $\alpha$, we get
+\[\widehat\ES_c=\frac{1}{\alpha}\left(\frac1n\sum_{i=1}^kR_{(i)}+\frac{\delta}{n}R_{(k+1)}\right)=\boxed{\frac{\sum_{i=1}^kR_{(i)}+\delta R_{(k+1)}}{n\alpha}}.\]
+If $\delta=0$ we don't need the fractional term. To see why this is useful, consider our 250 observations. At 95\% confidence we have 12.5 observations in the tail and the VaR is the 13th smallest return. At 99\% confidence we only have 2.5 observations in the tail. Our VaR is the third smallest return and our ES is
+\[\frac{R_{(1)}+R_{(2)}+0.5R_{(3)}}{2.5}.\]
+Meaning we take the two worst returns and give half the weight to the third. One issue with this estimate is that it is dependent on very few observations.
+
+\section{Gaussian estimation}
+Now we want to see what estimates we would get if we assumed that the returns were normally distributed. Suppose $R\sim N(\mu,\sigma^2)$ with $\sigma>0$. We don't know the actual mean and standard deviation so we estimate them from our data:
+\[\hat\mu=\frac1n\sum_iR_i,\qquad \hat\sigma=\sqrt{\frac1{n-1}\sum_i(R_i-\hat\mu)^2}.\]
+Let $\Phi$ be the CDF of the standard normal distribution and let $\phi$ be its density. Since $F_R(x)=\Phi((x-\mu)/\sigma)$, what we want to do is set this equal to $\alpha$ and solve for $x$:
+\[\Phi\left(\frac{x-\mu}{\sigma}\right)=\alpha\implies x=\mu+\sigma\Phi^{-1}(\alpha).\]
+Using our sample estimates and letting $z_\alpha=\Phi^{-1}(\alpha)$ gives us
+\[\boxed{\widehat\VaR_c=\hat\mu+\hat\sigma z_\alpha}.\]
+For Expected Shortfall we want the average return below this cutoff. Since $R=\mu+\sigma Z$ where $Z$ is standard normal, we can write
+\begin{align*}
+\ES_c&=\frac1\alpha\int_{-\infty}^{z_\alpha}(\mu+\sigma z)\phi(z)\,dz\\
+&=\mu+\frac{\sigma}{\alpha}\int_{-\infty}^{z_\alpha}z\phi(z)\,dz.
+\end{align*}
+Notice that $\phi'(z)=-z\phi(z)$. This means that the integral is $-\phi(z_\alpha)$ since $\phi(z)$ tends to zero as $z$ tends to negative infinity. Using our sample estimates we get
+\[\boxed{\widehat\ES_c=\hat\mu-\hat\sigma\frac{\phi(z_\alpha)}{\alpha}}.\]
+In our code we use \texttt{norm.ppf} and \texttt{norm.pdf} from SciPy to calculate the inverse CDF and the density. The assumption we are making here is that the normal distribution is a reasonable model for our returns. Later we want to see how much of an issue this assumption actually is.
+
+\section{Portfolio construction and diversification}
+Now that we have a way of calculating risk for an individual stock, we can do the same thing for a portfolio. If the weights sum to one, our return for day $t$ is $R_{p,t}=\sum_jw_jR_{t,j}$. For now we will give each stock the same weight, meaning $w_j=1/N$. We are assuming that we rebalance every day and are ignoring transaction costs.
+
+What we also want to understand is why increasing the number of stocks affects the risk of our portfolio. Let $S$ be the sample covariance matrix. Then the variance of our equally weighted portfolio is
+\[s_p^2=\mathbf w^\top S\mathbf w=\frac{1}{N^2}\left(\sum_j s_j^2+\sum_{i\ne j}S_{ij}\right).\]
+Let $\overline v=N^{-1}\sum_j s_j^2$ be the average variance and let $\overline b=[N(N-1)]^{-1}\sum_{i\ne j}S_{ij}$ be the average covariance between distinct stocks. For $N>1$ we can rewrite this as
+\[s_p^2=\frac{\overline v}{N}+\frac{N-1}{N}\overline b=\overline b+\frac{\overline v-\overline b}{N}.\]
+If we hold these averages fixed, the second term gets smaller as we increase $N$. The first term does not go away. This helps explain why adding stocks to a small portfolio can make a big difference but adding stocks to an already large portfolio might not. This does not mean every additional stock will reduce risk since the average covariance can also change.
+
+For the experiment we used portfolios of 1, 2, 5, 10, 20, 50, 100, 200 and 499 stocks. The issue with just taking the first $N$ stocks is that the results would depend on which stocks we chose. So we randomly selected stocks without replacement 100 times for each portfolio size and averaged the risk estimates from those trials. We used a seed of 42 so that someone else can reproduce the experiment. At 499 stocks we have the same portfolio every time. Note that we are averaging the risk estimates, not calculating the risk of an average portfolio. Also our portfolio is equally weighted, meaning it is not the actual capitalization-weighted S\&P 500 index.
+
+\section{Descriptive statistics and model comparison}
+We also calculated skewness and excess kurtosis because we want to understand why our Gaussian and historical estimates might differ. For a distribution with a finite fourth moment and positive variance these are defined as
+\[\gamma_1=\frac{\E[(R-\mu)^3]}{\sigma^3},\qquad \gamma_2=\frac{\E[(R-\mu)^4]}{\sigma^4}-3.\]
+For a normal distribution both are zero. We used the bias-adjusted sample estimates from pandas. One thing to keep in mind is that positive excess kurtosis does not necessarily mean that the left tail specifically is heavy. We could have a very large positive return that increases our standard deviation. The Gaussian model would then treat some of that increase as downside risk even though it came from a positive return.
+
+\section{Empirical results}
+Below are the results we got from our Python scripts. All the risk estimates in the tables are given as daily return percentages. First we want to look at the average estimates across all 499 stocks.
+\begin{center}
+\begin{tabular}{lrrr}\toprule
+Measure & Historical mean & Gaussian mean & Historical more severe\\\midrule
+95\% VaR & $-3.406$ & $-3.707$ & 114/499 (22.85\%)\\
+95\% ES & $-4.876$ & $-4.667$ & 344/499 (68.94\%)\\
+99\% VaR & $-5.698$ & $-5.272$ & 337/499 (67.54\%)\\
+99\% ES & $-7.564$ & $-6.051$ & 401/499 (80.36\%)\\\bottomrule
+\end{tabular}
+\end{center}
+What is interesting here is that at 95\% the Gaussian VaR is more severe for most stocks, but at 99\% this is no longer the case. When we look at ES instead of VaR, the historical estimate is more severe for most stocks at both confidence levels. We also found that 493 of our 499 securities had positive excess kurtosis, with a median of 2.416 and a mean of 4.983. These are averages across individual stocks, not the risk of a portfolio.
+\begin{center}
+\begin{tabular}{lrr}\toprule
+Equal-weight portfolio & Historical & Gaussian\\\midrule
+95\% VaR & $-1.3117$ & $-1.2550$\\
+95\% ES & $-1.6856$ & $-1.5918$\\
+99\% VaR & $-1.7690$ & $-1.8043$\\
+99\% ES & $-2.4806$ & $-2.0774$\\\bottomrule
+\end{tabular}
+\end{center}
+For the portfolio we got a daily standard deviation of 0.806\%, compared to an average of 2.4796\% for the one-stock trials. The excess kurtosis was 1.3877. What I find interesting is that the 99\% Gaussian VaR is slightly more severe than our historical VaR, but when we look at how bad the returns are beyond the cutoff, the historical ES is considerably more severe.
+
+One stock worth looking at is MRNA. Its excess kurtosis is 168.595 and its skewness is 11.783. For this stock the Gaussian ES is much more negative than the historical ES. This could be because large positive returns increased the standard deviation, but we would need to check the extreme returns and price adjustments before concluding that this is what happened.
+
+\section{Limitations and interpretation}
+There are a few things about our methodology that we should keep in mind. First of all, we used the current constituents of the S\&P 500. This means that we might be introducing survivorship bias. We also removed stocks with incomplete price histories, which can introduce selection bias.
+
+Another issue is that we only have 250 daily returns for each stock. As we saw earlier, our 99\% historical ES is dependent on just 2.5 observations. We also cannot assume that our 499 stocks are independent of one another or that the distribution of returns stays the same over time. The random portfolio experiment gives us different combinations of stocks, not additional historical observations.
+
+Finally, what we have done here is compare two methods on the same historical data. We have not shown that one method is better at predicting future losses. To do that we would have to estimate risk using past data and then compare the estimates to returns that were not used in the estimation. The results in this document come from our scripts; the underlying CSVs have not been independently audited.
+
+\section{Implementation map}
+\begin{tabular}{ll}
+\texttt{data.py} & Constituents, adjusted prices, dated snapshots\\
+\texttt{preprocessing.py} & Missing data investigation and exclusions\\
+\texttt{returns.py} & Daily simple returns\\
+\texttt{risk.py} & Four estimators, descriptive statistics and consistency checks\\
+\texttt{portfolio.py} & Equal-weight portfolio and diversification trials\\
+\texttt{visualization.py} & Figures and cross-sectional comparisons
+\end{tabular}
+
+\small
+\begin{thebibliography}{9}
+\setlength{\itemsep}{0pt}
+\bibitem{acerbi} Acerbi, C. and Tasche, D. (2002). On the coherence of expected shortfall. \emph{Journal of Banking \& Finance}, 26, 1487--1503. \url{https://arxiv.org/abs/cond-mat/0104295}.
+\bibitem{numpy} NumPy documentation. Quantile estimation and random sampling. \url{https://numpy.org/doc/stable/reference/generated/numpy.quantile.html}.
+\bibitem{scipy} SciPy documentation. Normal distribution. \url{https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.norm.html}.
+\bibitem{pandas} pandas documentation. \url{https://pandas.pydata.org/docs/}.
+\bibitem{yf} yfinance documentation. \url{https://ranaroussi.github.io/yfinance/reference/api/yfinance.download.html}.
+\bibitem{wiki} Wikipedia. List of S\&P 500 companies. \url{https://en.wikipedia.org/wiki/List_of_S%26P_500_companies}.
+\end{thebibliography}
+\end{document}
